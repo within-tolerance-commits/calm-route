@@ -15,7 +15,9 @@ OpenStreetMap data and gives Google Maps up to 9 stops that keep it on that rout
 ## Use
 
 1. In Google Maps, open a place, tap Share and pick Calm Route. You can also type an address in the app.
-2. Compare the calm route with the fastest, then tap Start in Google Maps.
+   To plan from somewhere other than where you are, fill in Start.
+2. Compare the calm route with the fastest, then tap Start in Google Maps. With a different start, Google Maps shows the route
+   instead, because it only navigates from where you are.
 3. If you leave the route, tap the floating button and "Re-route from here". Do this when parked.
 
 ## Limits

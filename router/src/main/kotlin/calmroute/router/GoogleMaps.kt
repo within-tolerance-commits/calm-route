@@ -6,9 +6,14 @@ import java.util.Locale
 
 /** Reading places out of Google Maps links, and writing directions links. */
 object GoogleMaps {
-    fun directionsUrl(destination: LatLng, waypoints: List<LatLng>): String {
+    /**
+     * Without an [origin], navigation starts straight away from the current location. Google Maps can
+     * only navigate from where you are, so with one it shows the route instead.
+     */
+    fun directionsUrl(destination: LatLng, waypoints: List<LatLng>, origin: LatLng? = null): String {
+        val start = if (origin == null) "&dir_action=navigate" else "&origin=${fmt(origin)}"
         val via = if (waypoints.isEmpty()) "" else "&waypoints=" + waypoints.joinToString("%7C") { fmt(it) }
-        return "https://www.google.com/maps/dir/?api=1&destination=${fmt(destination)}&travelmode=driving&dir_action=navigate$via"
+        return "https://www.google.com/maps/dir/?api=1&destination=${fmt(destination)}&travelmode=driving$start$via"
     }
 
     private fun fmt(p: LatLng) = "%.6f%%2C%.6f".format(Locale.ROOT, p.lat, p.lng)

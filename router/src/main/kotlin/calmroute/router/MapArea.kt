@@ -30,6 +30,10 @@ class MapArea(val from: LatLng, val to: LatLng) {
     private val km = Geo.distance(from, to) / 1000
     val bounds: Box = Box.around(from, to).padded(max(1500.0, km * 1000 * 0.2).coerceAtMost(8000.0))
 
+    /** Whether this download is also good for a trip starting at [p]. */
+    fun covers(p: LatLng, onTheWay: Boolean) =
+        p in bounds && (km <= ALL_ROADS_KM || onTheWay || Geo.distance(p, from) < 2000)
+
     init {
         if (km > MAX_KM) throw MapDataException("That's ${km.toInt()} km away; the limit is $MAX_KM km.")
     }
@@ -41,7 +45,7 @@ class MapArea(val from: LatLng, val to: LatLng) {
             val all = "$through|unclassified|residential|living_street|road"
             fun ways(kinds: String, box: Box) = "way[highway~\"^($kinds)(_link)?$\"]($box);"
             val parts = when {
-                km <= 12 -> ways(all, bounds)
+                km <= ALL_ROADS_KM -> ways(all, bounds)
                 else -> ways(if (km <= 50) through else main, bounds) +
                     ways(all, Box.around(from).padded(3000.0)) + ways(all, Box.around(to).padded(3000.0))
             }
@@ -49,5 +53,8 @@ class MapArea(val from: LatLng, val to: LatLng) {
                 "relation[~\"^restriction\"~\".\"](bw.w);out body qt;"
         }
 
-    companion object { const val MAX_KM = 150 }
+    companion object {
+        const val MAX_KM = 150
+        private const val ALL_ROADS_KM = 12
+    }
 }

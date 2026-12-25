@@ -17,6 +17,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.*
 
 class MainActivity : Activity() {
+    private lateinit var start: EditText
     private lateinit var where: EditText
     private lateinit var result: TextView
     private lateinit var sketch: RouteSketch
@@ -28,6 +29,7 @@ class MainActivity : Activity() {
         result.text = Trip.summary()
         sketch.plan = Trip.plan
         go.isEnabled = Trip.plan != null
+        go.text = if (Trip.origin == null) "Start in Google Maps" else "Show in Google Maps"
         planButton.isEnabled = !Trip.busy
         Trip.destination?.let { if (!where.hasFocus() || where.text.isEmpty()) where.setText(it.name) }
     }
@@ -44,8 +46,11 @@ class MainActivity : Activity() {
             text = "Type a destination, or tap Share on a place in Google Maps and pick Calm Route."
             textSize = 15f; setPadding(0, dp(4), 0, dp(8))
         })
+        start = add(EditText(this).apply {
+            hint = "Start: current location"; setSingleLine(); imeOptions = EditorInfo.IME_ACTION_NEXT; minHeight = dp(48)
+        })
         where = add(EditText(this).apply {
-            hint = "Address or place"; setSingleLine(); imeOptions = EditorInfo.IME_ACTION_SEARCH; minHeight = dp(48)
+            hint = "Finish: address or place"; setSingleLine(); imeOptions = EditorInfo.IME_ACTION_SEARCH; minHeight = dp(48)
             setOnEditorActionListener { _, _, _ -> planTyped(); true }
         })
         planButton = add(Button(this).apply { text = "Plan route"; setOnClickListener { planTyped() } })
@@ -54,7 +59,7 @@ class MainActivity : Activity() {
         })
         sketch = RouteSketch(this)
         column.addView(sketch, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(200)))
-        go = add(Button(this).apply { text = "Start in Google Maps"; setOnClickListener { start() } })
+        go = add(Button(this).apply { text = "Start in Google Maps"; setOnClickListener { openMaps() } })
         overlayHint = add(Button(this).apply {
             text = "Allow the floating button over Google Maps"
             setOnClickListener {
@@ -102,29 +107,45 @@ class MainActivity : Activity() {
     private fun planTyped() {
         val text = where.text.toString().trim()
         if (text.isEmpty()) return
-        where.clearFocus()
+        start.clearFocus(); where.clearFocus()
         service<InputMethodManager>().hideSoftInputFromWindow(where.windowToken, 0)
         // Unchanged name: keep the exact point from the shared link instead of searching again.
         plan(text.takeIf { it != Trip.destination?.name })
     }
 
     private fun plan(query: String?) {
-        if (Locator.allowed(this)) return Trip.plan(this, query)
+        val from = start.text.toString().trim().ifEmpty { null }
+        if (from != null || Locator.allowed(this)) return Trip.plan(this, query, from)
         waitingForLocation = query ?: Trip.destination?.name
+        askForLocation(PLAN)
+    }
+
+    private fun askForLocation(code: Int) {
         val wanted = mutableListOf(ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION)
         if (Build.VERSION.SDK_INT >= 33) wanted += POST_NOTIFICATIONS
-        requestPermissions(wanted.toTypedArray(), 1)
+        requestPermissions(wanted.toTypedArray(), code)
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        if (code == OPEN) return launchMaps()
         // If refused, planning reports why location is needed.
         waitingForLocation?.let { waitingForLocation = null; Trip.plan(this, it) }
     }
 
-    private fun start() {
+    private fun openMaps() {
+        // The floating button re-routes from the current location, even if this trip started elsewhere.
+        if (SystemSettings.canDrawOverlays(this) && !Locator.allowed(this)) askForLocation(OPEN) else launchMaps()
+    }
+
+    private fun launchMaps() {
         if (SystemSettings.canDrawOverlays(this) && Locator.allowed(this)) {
             startForegroundService(Intent(this, OverlayService::class.java))
         }
         Trip.openInGoogleMaps(this)?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
+    }
+
+    private companion object {
+        const val PLAN = 1
+        const val OPEN = 2
     }
 }

@@ -11,6 +11,7 @@ import android.os.CancellationSignal
 import android.os.SystemClock
 import android.telephony.TelephonyManager
 import calmroute.router.DriveSide
+import calmroute.router.LatLng
 import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
@@ -19,6 +20,15 @@ import java.util.concurrent.TimeUnit
 /** Blocking location lookups; call off the main thread. */
 object Locator {
     fun allowed(context: Context) = context.checkSelfPermission(ACCESS_FINE_LOCATION) == PERMISSION_GRANTED
+
+    /** A rough idea of where the phone is, to prefer nearby matches when looking up a place. */
+    @SuppressLint("MissingPermission")
+    fun lastKnown(context: Context): LatLng? {
+        if (!allowed(context)) return null
+        val lm = context.service<LocationManager>()
+        return lm.getProviders(true).mapNotNull { lm.getLastKnownLocation(it) }
+            .maxByOrNull { it.elapsedRealtimeNanos }?.let { LatLng(it.latitude, it.longitude) }
+    }
 
     @SuppressLint("MissingPermission")
     fun current(context: Context): Location {
@@ -41,8 +51,8 @@ object Locator {
     }
 
     @Suppress("DEPRECATION")
-    fun driveSide(context: Context, at: Location): DriveSide {
-        val country = runCatching { Geocoder(context).getFromLocation(at.latitude, at.longitude, 1)?.firstOrNull()?.countryCode }.getOrNull()
+    fun driveSide(context: Context, at: LatLng): DriveSide {
+        val country = runCatching { Geocoder(context).getFromLocation(at.lat, at.lng, 1)?.firstOrNull()?.countryCode }.getOrNull()
             ?: context.getSystemService(TelephonyManager::class.java)?.networkCountryIso?.ifEmpty { null }
             ?: Locale.getDefault().country
         return DriveSide.forCountry(country)

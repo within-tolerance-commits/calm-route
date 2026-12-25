@@ -189,6 +189,18 @@ class GoogleMapsTest {
         assertTrue(GoogleMaps.isGoogle("https://www.google.co.uk/maps"))
     }
 
+    @Test fun `a chosen start is shown rather than navigated`() = assertEquals(
+        "https://www.google.com/maps/dir/?api=1&destination=1.500000%2C-2.000000&travelmode=driving&origin=1.000000%2C-1.000000",
+        GoogleMaps.directionsUrl(LatLng(1.5, -2.0), emptyList(), LatLng(1.0, -1.0)),
+    )
+
+    @Test fun `a long trip's map is only reused for starts it has small streets for`() {
+        val a = MapArea(LatLng(53.0, -6.0), LatLng(53.3, -6.0)); val halfway = LatLng(53.15, -6.0)
+        assertTrue(a.covers(halfway, onTheWay = true))
+        assertFalse(a.covers(halfway, onTheWay = false))
+        assertTrue(a.covers(LatLng(53.001, -6.0), onTheWay = false))
+    }
+
     @Test fun `writes directions links`() = assertEquals(
         "https://www.google.com/maps/dir/?api=1&destination=1.500000%2C-2.000000&travelmode=driving&dir_action=navigate&waypoints=1.000000%2C-1.000000%7C1.200000%2C-1.100000",
         GoogleMaps.directionsUrl(LatLng(1.5, -2.0), listOf(LatLng(1.0, -1.0), LatLng(1.2, -1.1))),
