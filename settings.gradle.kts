@@ -10,10 +10,6 @@ pluginManagement {
         mavenCentral()
         gradlePluginPortal()
     }
-    plugins {
-        id("com.android.application") version "8.7.3"
-        id("org.jetbrains.kotlin.android") version "2.0.21"
-    }
 }
 dependencyResolutionManagement {
     repositories {
@@ -30,4 +26,8 @@ dependencyResolutionManagement {
 rootProject.name = "calm-route"
 include(":router")
 // `-ProuterOnly` lets the routing engine build and test without an Android SDK.
-if (!providers.gradleProperty("routerOnly").isPresent) include(":app")
+if (providers.gradleProperty("routerOnly").isPresent) {
+    rootProject.buildFileName = "router-only.gradle.kts"
+} else {
+    include(":app")
+}
