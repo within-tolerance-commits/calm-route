@@ -1,0 +1,53 @@
+package calmroute.router
+
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+
+class Box(val south: Double, val west: Double, val north: Double, val east: Double) {
+    operator fun contains(p: LatLng) = p.lat in south..north && p.lng in west..east
+
+    fun padded(metres: Double): Box {
+        val dLat = metres / 111_195
+        val dLng = dLat / cos((south + north) / 2 * PI / 180)
+        return Box(south - dLat, west - dLng, north + dLat, east + dLng)
+    }
+
+    override fun toString() = "%.5f,%.5f,%.5f,%.5f".format(java.util.Locale.ROOT, south, west, north, east)
+
+    companion object {
+        fun around(a: LatLng, b: LatLng = a) =
+            Box(min(a.lat, b.lat), min(a.lng, b.lng), max(a.lat, b.lat), max(a.lng, b.lng))
+    }
+}
+
+/**
+ * Which roads to download for a trip. Short trips get every public road. Longer trips get every
+ * road near each end and only through roads in between, so the download stays manageable.
+ */
+class MapArea(val from: LatLng, val to: LatLng) {
+    private val km = Geo.distance(from, to) / 1000
+    val bounds: Box = Box.around(from, to).padded(max(1500.0, km * 1000 * 0.2).coerceAtMost(8000.0))
+
+    init {
+        if (km > MAX_KM) throw MapDataException("That's ${km.toInt()} km away; the limit is $MAX_KM km.")
+    }
+
+    val query: String
+        get() {
+            val main = "motorway|trunk|primary|secondary"
+            val through = "$main|tertiary"
+            val all = "$through|unclassified|residential|living_street|road"
+            fun ways(kinds: String, box: Box) = "way[highway~\"^($kinds)(_link)?$\"]($box);"
+            val parts = when {
+                km <= 12 -> ways(all, bounds)
+                else -> ways(if (km <= 50) through else main, bounds) +
+                    ways(all, Box.around(from).padded(3000.0)) + ways(all, Box.around(to).padded(3000.0))
+            }
+            return "[out:json][timeout:90];($parts)->.w;.w out body qt;node(w.w);out body qt;" +
+                "relation[~\"^restriction\"~\".\"](bw.w);out body qt;"
+        }
+
+    companion object { const val MAX_KM = 150 }
+}

@@ -1,0 +1,50 @@
+package calmroute.app
+
+import android.Manifest.permission.ACCESS_FINE_LOCATION
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager.PERMISSION_GRANTED
+import android.location.Geocoder
+import android.location.Location
+import android.location.LocationManager
+import android.os.CancellationSignal
+import android.os.SystemClock
+import android.telephony.TelephonyManager
+import calmroute.router.DriveSide
+import java.io.IOException
+import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/** Blocking location lookups; call off the main thread. */
+object Locator {
+    fun allowed(context: Context) = context.checkSelfPermission(ACCESS_FINE_LOCATION) == PERMISSION_GRANTED
+
+    @SuppressLint("MissingPermission")
+    fun current(context: Context): Location {
+        if (!allowed(context)) throw IOException("Precise location permission is needed to plan from where you are.")
+        val lm = context.service<LocationManager>()
+        val providers = lm.getProviders(true).filter { it != LocationManager.PASSIVE_PROVIDER }
+        if (providers.isEmpty()) throw IOException("Turn on location to plan a route.")
+        fun ageS(l: Location) = (SystemClock.elapsedRealtimeNanos() - l.elapsedRealtimeNanos) / 1_000_000_000
+        val last = providers.mapNotNull { lm.getLastKnownLocation(it) }.minByOrNull { ageS(it) }
+        if (last != null && ageS(last) < 5 && last.accuracy < 50) return last
+
+        val provider = listOf("fused", LocationManager.GPS_PROVIDER).firstOrNull { it in providers } ?: providers.first()
+        val latch = CountDownLatch(1)
+        val cancel = CancellationSignal()
+        var found: Location? = null
+        lm.getCurrentLocation(provider, cancel, { it.run() }) { found = it; latch.countDown() }
+        if (!latch.await(20, TimeUnit.SECONDS)) cancel.cancel()
+        return found ?: last?.takeIf { ageS(it) < 120 }
+            ?: throw IOException("Couldn't get your location. Try again with a clearer view of the sky.")
+    }
+
+    @Suppress("DEPRECATION")
+    fun driveSide(context: Context, at: Location): DriveSide {
+        val country = runCatching { Geocoder(context).getFromLocation(at.latitude, at.longitude, 1)?.firstOrNull()?.countryCode }.getOrNull()
+            ?: context.getSystemService(TelephonyManager::class.java)?.networkCountryIso?.ifEmpty { null }
+            ?: Locale.getDefault().country
+        return DriveSide.forCountry(country)
+    }
+}
