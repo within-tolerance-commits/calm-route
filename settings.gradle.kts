@@ -24,7 +24,7 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "calm-route"
-include(":router")
+include(":router", ":mapbuilder")
 // `-ProuterOnly` lets the routing engine build and test without an Android SDK.
 if (providers.gradleProperty("routerOnly").isPresent) {
     rootProject.buildFileName = "router-only.gradle.kts"

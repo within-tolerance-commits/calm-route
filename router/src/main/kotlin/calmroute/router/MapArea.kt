@@ -22,6 +22,17 @@ class Box(val south: Double, val west: Double, val north: Double, val east: Doub
     }
 }
 
+/** Road importance, most important first. */
+enum class RoadLayer(val kinds: List<String>) {
+    MAIN(listOf("motorway", "trunk", "primary", "secondary")),
+    THROUGH(listOf("tertiary")),
+    LOCAL(listOf("unclassified", "residential", "living_street", "road"));
+
+    companion object {
+        fun of(highway: String?): RoadLayer? = highway?.removeSuffix("_link")?.let { k -> entries.firstOrNull { k in it.kinds } }
+    }
+}
+
 /**
  * Which roads to download for a trip. Short trips get every public road. Longer trips get every
  * road near each end and only through roads in between, so the download stays manageable.
@@ -38,18 +49,24 @@ class MapArea(val from: LatLng, val to: LatLng) {
         if (km > MAX_KM) throw MapDataException("That's ${km.toInt()} km away; the limit is $MAX_KM km.")
     }
 
+    /** Boxes to load, each with the least important [RoadLayer] wanted there. */
+    val parts: List<Pair<Box, RoadLayer>> = when {
+        km <= ALL_ROADS_KM -> listOf(bounds to RoadLayer.LOCAL)
+        else -> listOf(
+            bounds to if (km <= 50) RoadLayer.THROUGH else RoadLayer.MAIN,
+            Box.around(from).padded(3000.0) to RoadLayer.LOCAL,
+            Box.around(to).padded(3000.0) to RoadLayer.LOCAL,
+        )
+    }
+
+    /** The same request for the online map server. */
     val query: String
         get() {
-            val main = "motorway|trunk|primary|secondary"
-            val through = "$main|tertiary"
-            val all = "$through|unclassified|residential|living_street|road"
-            fun ways(kinds: String, box: Box) = "way[highway~\"^($kinds)(_link)?$\"]($box);"
-            val parts = when {
-                km <= ALL_ROADS_KM -> ways(all, bounds)
-                else -> ways(if (km <= 50) through else main, bounds) +
-                    ways(all, Box.around(from).padded(3000.0)) + ways(all, Box.around(to).padded(3000.0))
+            val ways = parts.joinToString("") { (box, least) ->
+                val kinds = RoadLayer.entries.filter { it <= least }.flatMap { it.kinds }.joinToString("|")
+                "way[highway~\"^($kinds)(_link)?$\"]($box);"
             }
-            return "[out:json][timeout:90];($parts)->.w;.w out body qt;node(w.w);out body qt;" +
+            return "[out:json][timeout:90];($ways)->.w;.w out body qt;node(w.w);out body qt;" +
                 "relation[~\"^restriction\"~\".\"](bw.w);out body qt;"
         }
 

@@ -100,7 +100,8 @@ class OsmData(
             }
         }
 
-        private val kept = setOf(
+        /** Tags routing uses; everything else is dropped. */
+        val kept = setOf(
             "highway", "name", "ref", "oneway", "junction", "maxspeed", "toll", "access", "vehicle",
             "motor_vehicle", "motorcar", "crossing", "crossing:signals", "traffic_signals:direction",
             "direction", "restriction", "restriction:motorcar", "except",
