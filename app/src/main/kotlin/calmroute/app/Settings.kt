@@ -13,6 +13,7 @@ class Settings(context: Context) {
                 crossTraffic = store.getInt("cross", it.crossTraffic),
                 trafficLights = store.getInt("lights", it.trafficLights),
                 roundabouts = store.getInt("roundabouts", it.roundabouts),
+                uTurns = store.getInt("u_turns", it.uTurns),
                 smallRoads = store.getInt("small", it.smallRoads),
                 motorways = store.getInt("motorways", it.motorways),
                 avoidTolls = store.getBoolean("tolls", it.avoidTolls),
@@ -22,7 +23,7 @@ class Settings(context: Context) {
         }
         set(p) = store.edit()
             .putInt("cross", p.crossTraffic).putInt("lights", p.trafficLights)
-            .putInt("roundabouts", p.roundabouts).putInt("small", p.smallRoads).putInt("motorways", p.motorways)
+            .putInt("roundabouts", p.roundabouts).putInt("u_turns", p.uTurns).putInt("small", p.smallRoads).putInt("motorways", p.motorways)
             .putBoolean("tolls", p.avoidTolls).putBoolean("easier_at_lights", p.easierAtLights)
             .putInt("max_extra", p.maxExtraMinutes).apply()
 

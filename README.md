@@ -1,6 +1,6 @@
 # Calm Route
 
-Plans driving routes that avoid turning across traffic and traffic lights, then navigates them in Google Maps.
+Plans driving routes that avoid turning across traffic, traffic lights and U-turns, then navigates them in Google Maps.
 A floating button over Google Maps lets you change the options and re-route from where you are.
 
 Google Maps doesn't let other apps change how it picks routes. Calm Route plans its own route on
@@ -28,7 +28,7 @@ OpenStreetMap data and gives Google Maps up to 9 stops that keep it on that rout
 - Google Maps announces the steering points as stops, and may still choose its own way between them.
 - Lights and turn restrictions are only as good as OpenStreetMap in your area. Timed restrictions are ignored.
 - Trips up to 150 km. Beyond 12 km, small streets are only considered near each end.
-- Address suggestions need a connection. They use the phone's address lookup, which finds addresses better than
+- Address suggestions need a connection, and only cover the country you are in. They use the phone's address lookup, which finds addresses better than
   business names; use the pin button for those.
 - Without the saved map, or outside Australia, the area around your trip is sent to the public Overpass server
   (overpass-api.de) to download roads.

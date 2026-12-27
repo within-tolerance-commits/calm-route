@@ -15,6 +15,7 @@ import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
+import calmroute.router.LatLng
 
 class MainActivity : Activity() {
     private lateinit var start: PlaceField
@@ -58,8 +59,8 @@ class MainActivity : Activity() {
         add(TextView(this).apply { text = getString(R.string.app_name); textSize = 26f })
         // Takes the initial focus, so the suggestions don't pop open on launch.
         column.isFocusableInTouchMode = true
-        fun field(label: String, pinned: Place?, find: String, onPick: (Place?) -> Unit): PlaceField {
-            val box = PlaceField(this, label, pinned, onPick)
+        fun field(label: String, pinned: Place?, near: () -> LatLng?, find: String, onPick: (Place?) -> Unit): PlaceField {
+            val box = PlaceField(this, label, pinned, near, onPick)
             add(LinearLayout(this).apply {
                 addView(box, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                 addView(ImageButton(this@MainActivity).apply {
@@ -69,10 +70,10 @@ class MainActivity : Activity() {
             })
             return box
         }
-        start = field("From: current location", Place("Current location", null), "Find the start in Google Maps") {
+        start = field("From: current location", Place("Current location", null), { Locator.lastKnown(this) }, "Find the start in Google Maps") {
             Trip.set(start = it, finish = finish.value()); if (Trip.finish != null) planTyped()
         }
-        finish = field("To: address or place", null, "Find the destination in Google Maps") { planTyped() }
+        finish = field("To: address or place", null, { Trip.start?.pos ?: Locator.lastKnown(this) }, "Find the destination in Google Maps") { planTyped() }
         start.imeOptions = EditorInfo.IME_ACTION_NEXT
         finish.imeOptions = EditorInfo.IME_ACTION_SEARCH
         finish.setOnEditorActionListener { _, _, _ -> planTyped(); true }
@@ -111,6 +112,12 @@ class MainActivity : Activity() {
             }
         })
         if (state == null) handle(intent)
+        // Asked up front, once, because address suggestions are much better with it.
+        val asked = getPreferences(MODE_PRIVATE)
+        if (!Locator.allowed(this) && !Trip.busy && !asked.getBoolean("asked_location", false)) {
+            asked.edit().putBoolean("asked_location", true).apply()
+            if (Trip.finish == null) askForLocation(EARLY)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -174,7 +181,7 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         if (code == OPEN) return launchMaps()
         // If refused, planning reports why location is needed.
-        Trip.plan(this)
+        if (code == PLAN) Trip.plan(this)
     }
 
     private fun openMaps() {
@@ -192,5 +199,6 @@ class MainActivity : Activity() {
     private companion object {
         const val PLAN = 1
         const val OPEN = 2
+        const val EARLY = 3
     }
 }

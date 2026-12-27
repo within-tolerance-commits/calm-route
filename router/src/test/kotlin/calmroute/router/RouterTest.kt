@@ -40,7 +40,7 @@ fun grid(n: Int, lights: Set<Pair<Int, Int>> = emptySet(), jitter: java.util.Ran
 
 class RouterTest {
     private val noLimit = Preferences(smallRoads = 0, maxExtraMinutes = 60)
-    private val off = Preferences(0, 0, 0, 0, 0)
+    private val off = Preferences(crossTraffic = 0, trafficLights = 0, roundabouts = 0, uTurns = 0, smallRoads = 0, motorways = 0)
 
     @Test fun `turn across traffic depends on the side of the road`() {
         val t = grid(3); val g = t.graph()
@@ -144,14 +144,14 @@ class RouterTest {
             val to = t.at(rnd.nextInt(12).toDouble(), rnd.nextInt(11) + 0.6)
             val plan = Planner(g, DriveSide.LEFT).plan(from, to, noLimit)
             if (plan.truncated) return@repeat
-            // Drive leg by leg as Google would, carrying on in the same direction at each waypoint.
+            // Drive leg by leg as Google would, free to turn round at each waypoint.
             val r = Router(g, DriveSide.LEFT)
-            var spot = plan.chosen.start
+            var leaving = g.snap(from)
             val driven = ArrayList<Edge>()
             for (stop in plan.waypoints + to) {
-                val leg = r.route(listOf(spot), g.snap(stop), Weights.NONE)!!
-                driven += if (driven.isEmpty()) leg.edges else leg.edges.drop(1)
-                spot = leg.end
+                val leg = r.route(leaving, g.snap(stop), Weights.NONE)!!
+                driven += if (driven.isEmpty()) leg.edges else if (leg.edges.first() === driven.last()) leg.edges.drop(1) else leg.edges
+                leaving = g.snap(stop)
                 crossDriven += leg.crossings.size
             }
             total++
@@ -162,6 +162,32 @@ class RouterTest {
         // Not every arrival side can be forced, so a few differ at the very end.
         assertTrue(total >= 80 && exact >= total * 0.8)
         assertTrue(crossDriven < crossFast / 2)
+    }
+
+    @Test fun `counts and avoids U-turns through a median gap`() {
+        // Divided north-south road: heading north on the west side, the finish is on the southbound side.
+        val t = Town().node("w0", 0.0, 0.0).node("w1", 0.0, 2.0).node("w2", 0.0, 4.0)
+            .node("e0", 0.08, 0.0).node("e1", 0.08, 2.0).node("e2", 0.08, 4.0).node("a", 1.0, 4.0).node("b", 1.0, 1.0).node("c", 0.08, 1.9)
+            .way(1, "w0 w1 w2", "primary", "\"oneway\":\"yes\"").way(2, "e2 e1 c e0", "primary", "\"oneway\":\"yes\"")
+            .way(3, "w1 e1", "primary").way(4, "w2 e2 a", "primary").way(5, "a b c", "primary").way(6, "e0 w0", "primary")
+        val p = Planner(t.graph(), DriveSide.LEFT)
+        fun go(level: Int) = p.plan(t.at(0.0, 1.0), t.at(0.08, 1.0), off.copy(uTurns = level, maxExtraMinutes = 60)).chosen
+        assertEquals(1, go(0).uTurns)
+        assertEquals(0, go(3).uTurns)
+    }
+
+    @Test fun `going right round a roundabout is a U-turn, going across is not`() {
+        val t = Town().node("w", -2.0, 0.0).node("e", 2.0, 0.0).node("rw", -0.1, 0.0).node("rn", 0.0, 0.1).node("re", 0.1, 0.0).node("rs", 0.0, -0.1).node("n", 0.0, 2.0)
+            .way(1, "w rw").way(2, "e re").way(3, "n rn").way(4, "rw rn re rs rw", extra = "\"junction\":\"roundabout\"").way(5, "w n")
+        val g = t.graph()
+        fun uTurns(to: LatLng, back: Boolean): Int {
+            val gr = g; val router = Router(gr, DriveSide.LEFT)
+            val start = gr.snap(t.at(-1.0, 0.0)).first { Geo.turn(90.0, it.edge.endBearing).let { d -> d in -20.0..20.0 } }
+            val goals = gr.snap(to).filter { !back || Geo.turn(270.0, it.edge.endBearing).let { d -> d in -20.0..20.0 } }
+            return router.route(listOf(start), goals, Weights.NONE)!!.uTurns
+        }
+        assertEquals(0, uTurns(t.at(1.0, 0.0), back = false))
+        assertEquals(1, uTurns(t.at(-0.5, 0.0), back = true))
     }
 
     @Test fun `never starts on a road that leads nowhere`() {

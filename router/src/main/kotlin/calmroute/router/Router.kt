@@ -8,6 +8,8 @@ data class Preferences(
     val crossTraffic: Int = 2,
     val trafficLights: Int = 2,
     val roundabouts: Int = 0,
+    /** U-turns, including via a median gap or right round a roundabout, and doubling back on yourself. */
+    val uTurns: Int = 2,
     val smallRoads: Int = 1,
     val motorways: Int = 0,
     val avoidTolls: Boolean = false,
@@ -19,6 +21,7 @@ data class Preferences(
         cross = scale * doubleArrayOf(0.0, 60.0, 150.0, 400.0)[crossTraffic],
         light = scale * doubleArrayOf(0.0, 12.0, 30.0, 75.0)[trafficLights],
         roundabout = scale * doubleArrayOf(0.0, 20.0, 60.0, 150.0)[roundabouts],
+        uTurn = scale * doubleArrayOf(0.0, 60.0, 200.0, 600.0)[uTurns],
         small = scale * doubleArrayOf(0.0, 0.3, 1.0, 3.0)[smallRoads],
         motorway = scale * doubleArrayOf(0.0, 0.3, 1.0, 5.0)[motorways],
         toll = if (avoidTolls) 1200.0 else 0.0,
@@ -28,10 +31,10 @@ data class Preferences(
 
 /** Extra seconds the driver would accept to avoid one of each thing (or, for roads, per second driven). */
 internal class Weights(
-    val cross: Double, val light: Double, val roundabout: Double,
+    val cross: Double, val light: Double, val roundabout: Double, val uTurn: Double,
     val small: Double, val motorway: Double, val toll: Double, val crossAtLights: Double,
 ) {
-    companion object { val NONE = Weights(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0) }
+    companion object { val NONE = Weights(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0) }
 }
 
 class Path(
@@ -43,7 +46,14 @@ class Path(
     val crossings: List<LatLng>,
     val lights: Int,
     val roundabouts: Int,
+    val uTurns: Int,
 ) {
+    /** Stretches driven again in the opposite direction, as the edges of the second pass. */
+    val retraced: List<Edge> by lazy {
+        val seen = HashSet<Int>()
+        edges.filter { seen.add(it.id); it.reverse?.id in seen }
+    }
+
     val points: List<LatLng> by lazy {
         val all = ArrayList<LatLng>()
         for ((i, e) in edges.withIndex()) {
@@ -72,11 +82,13 @@ class Router(private val graph: RoadGraph, private val side: DriveSide) {
         val edge: Edge, val prev: Label?, val cost: Double, val seconds: Double,
         val lastSignal: Int, val sinceSignal: Double, val sinceCross: Double,
         val crossed: Boolean, val lights: Int, val enteredRoundabout: Boolean, val goal: Spot?,
+        /** Heading before the current run of closely spaced turns, or null when not in one. */
+        val before: Double?, val uTurned: Boolean,
     )
 
     private class Queued(val label: Label, val estimate: Double)
 
-    internal fun route(starts: List<Spot>, goals: List<Spot>, w: Weights, heading: Double? = null): Path? {
+    internal fun route(starts: List<Spot>, goals: List<Spot>, w: Weights, heading: Double? = null, avoid: Set<Int> = emptySet()): Path? {
         if (starts.isEmpty() || goals.isEmpty()) return null
         val target = goals.first().pos
         val goalsByEdge = goals.groupBy { it.edge.id }
@@ -111,8 +123,9 @@ class Router(private val graph: RoadGraph, private val side: DriveSide) {
             for (next in exits) {
                 if (next === l.edge.reverse && exits.size > 1) continue
                 if (graph.isBanned(l.edge, next)) continue
-                goalsByEdge[next.id]?.forEach { push(drive(l, next, 0.0, it, w, 0.0)) }
-                if (!done[next.id]) push(drive(l, next, 0.0, null, w, 0.0))
+                val extra = if (next.id in avoid) w.uTurn else 0.0
+                goalsByEdge[next.id]?.forEach { push(drive(l, next, 0.0, it, w, extra)) }
+                if (!done[next.id]) push(drive(l, next, 0.0, null, w, extra))
             }
         }
     }
@@ -128,6 +141,8 @@ class Router(private val graph: RoadGraph, private val side: DriveSide) {
 
         var crossed = false
         var entered = false
+        var before: Double? = null
+        var uTurned = false
         var sinceCross = prev?.sinceCross ?: FAR
         if (prev != null) {
             val delta = Geo.turn(prev.edge.endBearing, e.startBearing)
@@ -143,6 +158,16 @@ class Router(private val graph: RoadGraph, private val side: DriveSide) {
             }
             entered = e.road.roundabout && !prev.edge.road.roundabout || graph.isMiniRoundabout(e.from)
             if (entered) { seconds += 4; penalty += w.roundabout }
+
+            // Follow the heading through closely spaced turns, so that turning back through a gap in
+            // the median or right round a roundabout counts, not just reversing on the spot.
+            val close = prev.edge.road.roundabout || prev.edge.length < U_TURN_M
+            before = prev.before.takeIf { close } ?: prev.edge.endBearing.takeIf { !delta.within(TURN_DEG) || e.road.roundabout }
+            if (!e.road.roundabout && before != null && (e === prev.edge.reverse || !Geo.turn(before, e.startBearing).within(150.0))) {
+                uTurned = true
+                penalty += w.uTurn
+                before = null
+            }
         }
 
         var lastSignal = prev?.lastSignal ?: -1
@@ -159,7 +184,7 @@ class Router(private val graph: RoadGraph, private val side: DriveSide) {
         }
         return Label(
             e, prev, (prev?.cost ?: 0.0) + seconds + penalty, (prev?.seconds ?: 0.0) + seconds,
-            lastSignal, sinceSignal, sinceCross + metres, crossed, lights, entered, goal,
+            lastSignal, sinceSignal, sinceCross + metres, crossed, lights, entered, goal, before, uTurned,
         )
     }
 
@@ -197,12 +222,14 @@ class Router(private val graph: RoadGraph, private val side: DriveSide) {
             labels.sumOf { it.edge.length } - start.offset - (end.edge.length - end.offset),
             labels.filter { it.crossed }.map { it.edge.points.first() },
             labels.sumOf { it.lights }, labels.count { it.enteredRoundabout },
+            labels.count { it.uTurned },
         )
     }
 
     private companion object {
         const val FAR = 1e9
         const val NEAR_M = 45.0
+        const val U_TURN_M = 60.0
         const val TURN_DEG = 35.0
     }
 }

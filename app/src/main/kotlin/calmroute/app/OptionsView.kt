@@ -18,6 +18,7 @@ class OptionsView(context: Context, compact: Boolean) : LinearLayout(context) {
         val p = settings.preferences
         level("Turns across traffic", p.crossTraffic) { copy(crossTraffic = it) }
         level("Traffic lights", p.trafficLights) { copy(trafficLights = it) }
+        level("U-turns and doubling back", p.uTurns) { copy(uTurns = it) }
         if (!compact) {
             level("Roundabouts", p.roundabouts) { copy(roundabouts = it) }
             level("Small back streets", p.smallRoads) { copy(smallRoads = it) }

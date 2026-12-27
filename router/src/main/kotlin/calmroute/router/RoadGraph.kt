@@ -112,7 +112,24 @@ class RoadGraph private constructor(
         return listOfNotNull(s, s.edge.reverse?.let { Spot(it, it.length - s.offset) })
     }
 
+    /** Distance from [p], a point on [on], to the nearest other road. */
+    fun clearance(p: LatLng, on: Edge): Double {
+        var best = MAX_SNAP_M
+        val reach = Box.around(p).padded(CLEARANCE_SEARCH_M)
+        for (e in edges) {
+            if (e === on || e === on.reverse) continue
+            for (i in 1 until e.points.size) {
+                val a = e.points[i - 1]; val b = e.points[i]
+                if (maxOf(a.lat, b.lat) < reach.south || minOf(a.lat, b.lat) > reach.north ||
+                    maxOf(a.lng, b.lng) < reach.west || minOf(a.lng, b.lng) > reach.east) continue
+                best = minOf(best, Geo.distance(p, Geo.lerp(a, b, Geo.project(p, a, b))))
+            }
+        }
+        return best
+    }
+
     companion object {
+        private const val CLEARANCE_SEARCH_M = 60.0
         private const val MAX_SNAP_M = 1000.0
         private const val SIGNAL_CLUSTER_M = 40.0
 

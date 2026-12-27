@@ -4,6 +4,7 @@ import android.Manifest.permission.ACCESS_FINE_LOCATION
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager.PERMISSION_GRANTED
+import android.icu.util.TimeZone
 import android.location.Geocoder
 import android.location.Location
 import android.location.LocationManager
@@ -11,6 +12,7 @@ import android.os.CancellationSignal
 import android.os.SystemClock
 import android.telephony.TelephonyManager
 import calmroute.router.DriveSide
+import calmroute.router.Geo
 import calmroute.router.LatLng
 import java.io.IOException
 import java.util.Locale
@@ -50,11 +52,24 @@ object Locator {
             ?: throw IOException("Couldn't get your location. Try again with a clearer view of the sky.")
     }
 
-    @Suppress("DEPRECATION")
-    fun driveSide(context: Context, at: LatLng): DriveSide {
-        val country = runCatching { Geocoder(context).getFromLocation(at.lat, at.lng, 1)?.firstOrNull()?.countryCode }.getOrNull()
-            ?: context.getSystemService(TelephonyManager::class.java)?.networkCountryIso?.ifEmpty { null }
+    fun driveSide(context: Context, at: LatLng) = DriveSide.forCountry(country(context, at))
+
+    /** Two-letter country code at [at], or the best guess at where the phone is. */
+    fun country(context: Context, at: LatLng?): String {
+        at?.let { countryAt(context, it) }?.let { return it }
+        val phone = context.getSystemService(TelephonyManager::class.java)
+        // The language setting comes last: plenty of phones outside the US are set to US English.
+        return sequenceOf(phone?.networkCountryIso, phone?.simCountryIso, runCatching { TimeZone.getRegion(TimeZone.getDefault().id) }.getOrNull())
+            .firstOrNull { it != null && it.length == 2 && it.all(Char::isLetter) }?.uppercase()
             ?: Locale.getDefault().country
-        return DriveSide.forCountry(country)
+    }
+
+    private var lastLookup: Pair<LatLng, String>? = null
+
+    @Suppress("DEPRECATION")
+    private fun countryAt(context: Context, p: LatLng): String? {
+        lastLookup?.let { (at, code) -> if (Geo.distance(at, p) < 5000) return code }
+        return runCatching { Geocoder(context).getFromLocation(p.lat, p.lng, 1)?.firstOrNull()?.countryCode }.getOrNull()
+            ?.also { lastLookup = p to it }
     }
 }
