@@ -8,31 +8,45 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
-class Destination(val name: String, val pos: LatLng)
+/** Somewhere to start or finish. Until it has been looked up, [pos] is null and [source] says what to look up. */
+class Place(val name: String, val pos: LatLng?, val source: String = name) {
+    override fun toString() = name
+
+    companion object {
+        /** A place from shared text or a link, named properly once it is looked up. */
+        fun shared(text: String) = Place(text.lines().first().trim().takeUnless { it.isEmpty() || ':' in it.substringBefore(' ') } ?: "Shared place", null, text)
+    }
+}
 
 /** Turns typed text, shared links and geo: addresses into a point. Blocking; call off the main thread. */
 object Places {
-    fun resolve(context: Context, text: String, near: LatLng?): Destination {
+    fun resolve(context: Context, place: Place, near: LatLng?): Place {
+        if (place.pos != null) return place
+        val text = place.source
         val link = GoogleMaps.findLink(text)
         // Google Maps shares "Name\nhttps://…", sometimes with an address in between.
         val label = text.replace(link.orEmpty(), "").trim().takeUnless { it.isEmpty() || GoogleMaps.parsePoint(it) != null || ':' in it.substringBefore(' ') }
         val full = link?.let { follow(it) } ?: text
-        val name = label?.lines()?.first() ?: GoogleMaps.parseName(full)?.takeIf { GoogleMaps.parsePoint(it) == null } ?: "Destination"
-        GoogleMaps.parsePoint(full)?.let { return Destination(name, it) }
-        val query = GoogleMaps.parseName(full) ?: label?.replace('\n', ' ')
+        val linkName = GoogleMaps.parseName(full)?.takeIf { GoogleMaps.parsePoint(it) == null }
+        GoogleMaps.parsePoint(full)?.let { return Place(label?.lines()?.first() ?: linkName ?: "%.5f, %.5f".format(it.lat, it.lng), it) }
+        val query = linkName ?: label?.replace('\n', ' ')
             ?: throw IOException("Couldn't find a place in that link. Try typing the address.")
-        return Destination(name.takeIf { it != "Destination" } ?: query, geocode(context, query, near))
+        val hit = search(context, query, near, 1).firstOrNull() ?: throw IOException("Couldn't find \"$query\".")
+        return Place(label?.lines()?.first() ?: query, hit.pos)
     }
 
+    /** Addresses matching what has been typed so far, nearest region first. Empty if the lookup fails. */
+    fun suggest(context: Context, query: String): List<Place> =
+        runCatching { search(context, query, Locator.lastKnown(context), 5) }.getOrDefault(emptyList())
+
     @Suppress("DEPRECATION") // The replacement needs API 33, and this already runs in the background.
-    private fun geocode(context: Context, query: String, near: LatLng?): LatLng {
+    private fun search(context: Context, query: String, near: LatLng?, max: Int): List<Place> {
         val geocoder = Geocoder(context)
         val local = near?.let {
-            geocoder.getFromLocationName(query, 1, it.lat - 1, maxOf(it.lng - 1.5, -180.0), it.lat + 1, minOf(it.lng + 1.5, 180.0))
-        }
-        val hit = local?.firstOrNull() ?: geocoder.getFromLocationName(query, 1)?.firstOrNull()
-            ?: throw IOException("Couldn't find \"$query\".")
-        return LatLng(hit.latitude, hit.longitude)
+            geocoder.getFromLocationName(query, max, it.lat - 1, maxOf(it.lng - 1.5, -180.0), it.lat + 1, minOf(it.lng + 1.5, 180.0))
+        }.orEmpty()
+        val hits = local.ifEmpty { geocoder.getFromLocationName(query, max).orEmpty() }
+        return hits.map { Place(it.getAddressLine(0) ?: query, LatLng(it.latitude, it.longitude)) }
     }
 
     /** Expands a short link by reading its redirects, stopping as soon as one holds coordinates. */

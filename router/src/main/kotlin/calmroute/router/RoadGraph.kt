@@ -95,7 +95,7 @@ class RoadGraph private constructor(
         var best: Spot? = null
         var bestD = MAX_SNAP_M
         for (e in edges) {
-            if (!mainland[e.from]) continue
+            if (!mainland[e.from] || !mainland[e.to]) continue
             // A two-way road appears twice with the same shape, so check it once.
             if (e.reverse.let { it != null && it.id < e.id }) continue
             var run = 0.0
@@ -156,33 +156,37 @@ class RoadGraph private constructor(
         }
 
         /**
-         * Nodes you can both reach from and return to a well connected hub, so a trip never starts
-         * or ends on a fragment cut off by private roads or the edge of the map.
+         * The largest set of junctions that can all reach each other, so a trip never starts or ends
+         * on a fragment cut off by private roads or the edge of the map. (Kosaraju's algorithm.)
          */
         private fun mainland(n: Int, out: Array<out List<Edge>>, into: Array<out List<Edge>>): BooleanArray {
-            fun flood(seed: Int, next: Array<out List<Edge>>, step: (Edge) -> Int): BooleanArray {
-                val seen = BooleanArray(n); val stack = ArrayDeque<Int>()
-                seen[seed] = true; stack.add(seed)
-                while (stack.isNotEmpty()) for (e in next[stack.removeLast()]) {
-                    val t = step(e)
-                    if (!seen[t]) { seen[t] = true; stack.add(t) }
-                }
-                return seen
-            }
-            var best = BooleanArray(n); var bestSize = 0
-            val tried = BooleanArray(n)
+            val order = IntArray(n); var ordered = 0
+            val seen = BooleanArray(n); val nextExit = IntArray(n)
+            val stack = IntArray(n); var top: Int
             for (seed in 0 until n) {
-                if (tried[seed]) continue
-                val f = flood(seed, out) { it.to }; val b = flood(seed, into) { it.from }
-                val both = BooleanArray(n) { f[it] && b[it] }
-                val size = both.count { it }
-                for (i in 0 until n) if (both[i]) tried[i] = true
-                if (size > bestSize) { best = both; bestSize = size }
-                if (bestSize * 2 > n) break
-                // Pathological data only: stop after enough attempts rather than go quadratic.
-                if (seed > 200 && bestSize > 0) break
+                if (seen[seed]) continue
+                seen[seed] = true; stack[0] = seed; top = 1
+                while (top > 0) {
+                    val v = stack[top - 1]
+                    if (nextExit[v] == out[v].size) { order[ordered++] = v; top--; continue }
+                    val t = out[v][nextExit[v]++].to
+                    if (!seen[t]) { seen[t] = true; stack[top++] = t }
+                }
             }
-            return best
+            val group = IntArray(n) { -1 }
+            var best = -1; var bestSize = 0
+            for (i in n - 1 downTo 0) {
+                val seed = order[i]
+                if (group[seed] >= 0) continue
+                group[seed] = seed; stack[0] = seed; top = 1
+                var size = 0
+                while (top > 0) {
+                    val v = stack[--top]; size++
+                    for (e in into[v]) if (group[e.from] < 0) { group[e.from] = seed; stack[top++] = e.from }
+                }
+                if (size > bestSize) { bestSize = size; best = seed }
+            }
+            return BooleanArray(n) { group[it] == best }
         }
 
         private class Signal(val cluster: Int, val pedestrian: Boolean)

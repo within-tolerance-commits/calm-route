@@ -97,7 +97,7 @@ class OverlayService : Service() {
         val status = TextView(themed).apply { textSize = 15f; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         fun button(name: String, action: () -> Unit) = Button(themed).apply { text = name; minHeight = dp(60); setOnClickListener { action() } }
         val reroute = button("Re-route from here") {
-            Trip.plan(this) {
+            Trip.plan(this, fromHere = true) {
                 // The panel can be closed while planning; only take over the screen if it is still open.
                 if (panel != null) {
                     val problem = Trip.openInGoogleMaps(this)
@@ -123,9 +123,9 @@ class OverlayService : Service() {
             .apply { gravity = Gravity.CENTER })
         panel = root
         onTrip = {
-            title.text = "To ${Trip.destination?.name ?: "…"}"
+            title.text = "To ${Trip.finish?.name ?: "…"}"
             status.text = Trip.summary()
-            reroute.isEnabled = !Trip.busy && Trip.destination != null
+            reroute.isEnabled = !Trip.busy && Trip.finish != null
         }.also { Trip.listen(it) }
     }
 

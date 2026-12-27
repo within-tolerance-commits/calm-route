@@ -13,15 +13,12 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.Executors
 
-/** A chosen starting point and the text it was looked up from. */
-class Start(val text: String, val pos: LatLng)
-
 /** The current trip, shared by the app screen and the overlay. Touch only from the main thread. */
 object Trip {
-    var destination: Destination? = null
+    /** Where to start, or null for the current location. */
+    var start: Place? = null
         private set
-    /** Where the plan starts, or null for the current location. */
-    var origin: Start? = null
+    var finish: Place? = null
         private set
     var plan: Plan? = null
         private set
@@ -34,7 +31,6 @@ object Trip {
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private var job = 0
-    private var lastStart: Start? = null
 
     // Worker thread only.
     private var graph: RoadGraph? = null
@@ -44,37 +40,41 @@ object Trip {
     fun unlisten(l: () -> Unit) { listeners.remove(l) }
     private fun changed() = listeners.toList().forEach { it() }
 
-    /**
-     * Plans to [query], or to the existing destination when null, then calls [then] if it worked.
-     * Starts at [startText], or the current location when null.
-     */
-    fun plan(context: Context, query: String? = null, startText: String? = null, then: () -> Unit = {}) {
+    /** Changes either end, dropping any plan made for the old ones. */
+    fun set(start: Place? = this.start, finish: Place? = this.finish) {
+        if (start === this.start && finish === this.finish) return
+        this.start = start; this.finish = finish
+        job++; busy = false; plan = null; status = ""
+        changed()
+    }
+
+    /** Plans the trip, from the current location if [fromHere], then calls [then] if it worked. */
+    fun plan(context: Context, fromHere: Boolean = false, then: () -> Unit = {}) {
         val app = context.applicationContext
-        val known = destination
-        val knownStart = lastStart?.takeIf { it.text == startText }
-        if (query == null && known == null) return
+        if (fromHere) set(start = null)
+        val wantedStart = start
+        val wantedFinish = finish ?: return
         val id = ++job
         val settings = Settings(app)
         val prefs = settings.preferences
         val chosenSide = settings.side
         busy = true; plan = null
-        if (query != null) destination = null
         fun say(text: String) = main.post { if (id == job) { status = text; changed() } }
-        say(if (startText == null) "Finding your location…" else "Looking up the start…")
+        say(if (wantedStart == null) "Finding your location…" else "Looking up the start…")
         worker.execute {
             val result = runCatching {
-                val here = if (startText == null) Locator.current(app) else null
-                val start = startText?.let { knownStart ?: Start(it, Places.resolve(app, it, Locator.lastKnown(app)).pos) }
-                val from = start?.pos ?: LatLng(here!!.latitude, here.longitude)
-                val to = if (query == null) known!! else {
-                    say("Looking up the destination…")
-                    Places.resolve(app, query, from)
-                }
-                main.post { if (id == job) { destination = to; origin = start; if (start != null) lastStart = start } }
-                val g = roads(from, to.pos, onTheWay = start == null, ::say)
+                val here = if (wantedStart == null) Locator.current(app) else null
+                val a = wantedStart?.let { Places.resolve(app, it, Locator.lastKnown(app)) }
+                val from = a?.pos ?: LatLng(here!!.latitude, here.longitude)
+                if (wantedFinish.pos == null) say("Looking up the destination…")
+                val b = Places.resolve(app, wantedFinish, from)
+                val to = b.pos!!
+                Recents(app).add(listOfNotNull(b, a))
+                main.post { if (id == job) { start = a; finish = b; changed() } }
+                val g = roads(app, from, to, onTheWay = a == null, ::say)
                 say("Planning…")
                 val heading = if (here != null && here.hasBearing() && here.speed > 2) here.bearing.toDouble() else null
-                Planner(g, chosenSide ?: Locator.driveSide(app, from)).plan(from, to.pos, prefs, heading)
+                Planner(g, chosenSide ?: Locator.driveSide(app, from)).plan(from, to, prefs, heading)
             }
             main.post {
                 if (id != job) return@post // Superseded by a newer request.
@@ -94,11 +94,16 @@ object Trip {
         else -> e.message ?: "Something went wrong (${e.javaClass.simpleName})."
     }
 
-    private fun roads(from: LatLng, to: LatLng, onTheWay: Boolean, say: (String) -> Unit): RoadGraph {
+    private fun roads(context: Context, from: LatLng, to: LatLng, onTheWay: Boolean, say: (String) -> Unit): RoadGraph {
         val old = area
         graph?.let { if (old != null && old.covers(from, onTheWay) && Geo.distance(old.to, to) < 50) return it }
         graph = null // Free the old map before loading another.
         val next = MapArea(from, to)
+        SavedMap.get(context)?.takeIf { it.covers(from) && it.covers(to) }?.let { saved ->
+            say("Reading the saved map…")
+            // If the file turns out to be damaged, fall through to downloading.
+            runCatching { RoadGraph.build(saved.load(next)) }.onSuccess { graph = it; area = next; return it }
+        }
         say("Downloading roads…")
         val c = URL("https://overpass-api.de/api/interpreter").openConnection() as HttpURLConnection
         try {
@@ -120,8 +125,8 @@ object Trip {
     /** Hands the route to Google Maps. Returns an error message, or null on success. */
     fun openInGoogleMaps(context: Context): String? {
         val p = plan ?: return "Plan a route first."
-        val d = destination ?: return "Plan a route first."
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(GoogleMaps.directionsUrl(d.pos, p.waypoints, origin?.pos)))
+        val to = finish?.pos ?: return "Plan a route first."
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(GoogleMaps.directionsUrl(to, p.waypoints, start?.pos)))
             .setPackage("com.google.android.apps.maps").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return try { context.startActivity(intent); null } catch (_: ActivityNotFoundException) { "Google Maps isn't installed." }
     }
@@ -133,7 +138,6 @@ object Trip {
             "$label: ${Math.round(x.seconds / 60)} min, ${"%.1f".format(x.metres / 1000)} km\n" +
                 "    ${x.crossings.size} across traffic · ${x.lights} lights · ${x.roundabouts} roundabouts"
         return listOfNotNull(
-            origin?.let { "From ${it.text.lines().first()}" },
             row("Calm", p.chosen),
             row("Fastest", p.fastest),
             "Times ignore live traffic.",

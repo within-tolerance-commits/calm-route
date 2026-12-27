@@ -19,7 +19,7 @@ class Planner(private val graph: RoadGraph, side: DriveSide) {
     fun plan(from: LatLng, to: LatLng, prefs: Preferences, heading: Double? = null): Plan {
         val starts = graph.snap(from)
         val goals = graph.snap(to)
-        if (starts.isEmpty()) throw MapDataException("No road found near your location.")
+        if (starts.isEmpty()) throw MapDataException("No road found near the start.")
         if (goals.isEmpty()) throw MapDataException("No road found near the destination.")
         val fastest = router.route(starts, goals, Weights.NONE, heading)
             ?: throw MapDataException("No driveable route found.")

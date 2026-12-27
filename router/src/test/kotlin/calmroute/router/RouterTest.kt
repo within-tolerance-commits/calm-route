@@ -164,6 +164,14 @@ class RouterTest {
         assertTrue(crossDriven < crossFast / 2)
     }
 
+    @Test fun `never starts on a road that leads nowhere`() {
+        // Hundreds of one-way stubs come first, one of them right by the start.
+        val t = Town().node("p", 0.0, 0.0).node("q", 2.0, 0.0).node("r", 1.0, 2.0)
+        for (i in 0 until 300) t.node("s$i", 0.5 + i * 0.001, 0.05).node("e$i", 0.5 + i * 0.001, 0.1).way(1000 + i, "s$i e$i", extra = "\"oneway\":\"yes\"")
+        t.way(1, "p q").way(2, "q r").way(3, "r p")
+        assertTrue(Planner(t.graph(), DriveSide.LEFT).plan(t.at(0.6, 0.06), t.at(1.2, 1.6), off).chosen.metres > 100)
+    }
+
     @Test fun `map server errors are reported`() {
         assertFailsWith<MapDataException> { OsmData.parse(StringReader("""{"elements":[],"remark":"runtime error: Query timed out"}""")) }
     }

@@ -17,21 +17,35 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.*
 
 class MainActivity : Activity() {
-    private lateinit var start: EditText
-    private lateinit var where: EditText
+    private lateinit var start: PlaceField
+    private lateinit var finish: PlaceField
+    private lateinit var swap: Button
+    private lateinit var mapText: TextView
+    private lateinit var mapButton: Button
     private lateinit var result: TextView
     private lateinit var sketch: RouteSketch
     private lateinit var planButton: Button
     private lateinit var go: Button
     private lateinit var overlayHint: Button
-    private var waitingForLocation: String? = null
     private val refresh: () -> Unit = {
         result.text = Trip.summary()
         sketch.plan = Trip.plan
         go.isEnabled = Trip.plan != null
-        go.text = if (Trip.origin == null) "Start in Google Maps" else "Show in Google Maps"
+        go.text = if (Trip.start == null) "Start in Google Maps" else "Show in Google Maps"
         planButton.isEnabled = !Trip.busy
-        Trip.destination?.let { if (!where.hasFocus() || where.text.isEmpty()) where.setText(it.name) }
+        start.show(Trip.start); finish.show(Trip.finish)
+    }
+
+    /** Follows a map download while the screen is open. */
+    private val watchMap = object : Runnable {
+        override fun run() {
+            val s = SavedMap.state(this@MainActivity)
+            mapText.text = s.text
+            mapButton.text = if (s.ready) "Update saved map" else "Save ${SavedMap.REGION} map"
+            mapButton.isEnabled = !s.downloading
+            mapText.removeCallbacks(this)
+            if (s.downloading) mapText.postDelayed(this, 1000)
+        }
     }
 
     override fun onCreate(state: Bundle?) {
@@ -42,16 +56,33 @@ class MainActivity : Activity() {
             column.addView(it, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
         add(TextView(this).apply { text = getString(R.string.app_name); textSize = 26f })
-        add(TextView(this).apply {
-            text = "Type a destination, or tap Share on a place in Google Maps and pick Calm Route."
-            textSize = 15f; setPadding(0, dp(4), 0, dp(8))
-        })
-        start = add(EditText(this).apply {
-            hint = "Start: current location"; setSingleLine(); imeOptions = EditorInfo.IME_ACTION_NEXT; minHeight = dp(48)
-        })
-        where = add(EditText(this).apply {
-            hint = "Finish: address or place"; setSingleLine(); imeOptions = EditorInfo.IME_ACTION_SEARCH; minHeight = dp(48)
-            setOnEditorActionListener { _, _, _ -> planTyped(); true }
+        // Takes the initial focus, so the suggestions don't pop open on launch.
+        column.isFocusableInTouchMode = true
+        fun field(label: String, pinned: Place?, find: String, onPick: (Place?) -> Unit): PlaceField {
+            val box = PlaceField(this, label, pinned, onPick)
+            add(LinearLayout(this).apply {
+                addView(box, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                addView(ImageButton(this@MainActivity).apply {
+                    setImageResource(R.drawable.ic_find); contentDescription = find
+                    setOnClickListener { findInGoogleMaps(box) }
+                }, LinearLayout.LayoutParams(dp(52), dp(52)))
+            })
+            return box
+        }
+        start = field("From: current location", Place("Current location", null), "Find the start in Google Maps") {
+            Trip.set(start = it, finish = finish.value()); if (Trip.finish != null) planTyped()
+        }
+        finish = field("To: address or place", null, "Find the destination in Google Maps") { planTyped() }
+        start.imeOptions = EditorInfo.IME_ACTION_NEXT
+        finish.imeOptions = EditorInfo.IME_ACTION_SEARCH
+        finish.setOnEditorActionListener { _, _, _ -> planTyped(); true }
+        swap = add(Button(this).apply {
+            text = "Swap start and finish"
+            setOnClickListener {
+                val a = start.value(); val b = finish.value()
+                if (a == null) Toast.makeText(this@MainActivity, "Fill in a start first.", Toast.LENGTH_SHORT).show()
+                else Trip.set(start = b, finish = a)
+            }
         })
         planButton = add(Button(this).apply { text = "Plan route"; setOnClickListener { planTyped() } })
         result = add(TextView(this).apply {
@@ -66,6 +97,8 @@ class MainActivity : Activity() {
                 startActivity(Intent(SystemSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
             }
         })
+        mapText = add(TextView(this).apply { textSize = 15f; setPadding(0, dp(16), 0, 0) })
+        mapButton = add(Button(this).apply { setOnClickListener { SavedMap.download(this@MainActivity); watchMap.run() } })
         add(OptionsView(this, compact = false))
         add(TextView(this).apply { text = "Road data © OpenStreetMap contributors"; textSize = 12f; setPadding(0, dp(16), 0, 0) })
 
@@ -85,8 +118,8 @@ class MainActivity : Activity() {
         handle(intent)
     }
 
-    override fun onStart() { super.onStart(); Trip.listen(refresh) }
-    override fun onStop() { Trip.unlisten(refresh); super.onStop() }
+    override fun onStart() { super.onStart(); Trip.listen(refresh); watchMap.run() }
+    override fun onStop() { Trip.unlisten(refresh); mapText.removeCallbacks(watchMap); super.onStop() }
     override fun onResume() {
         super.onResume()
         overlayHint.visibility = if (SystemSettings.canDrawOverlays(this)) View.GONE else View.VISIBLE
@@ -100,24 +133,36 @@ class MainActivity : Activity() {
             Intent.ACTION_VIEW -> intent.dataString
             else -> null
         } ?: return
-        where.setText("")
-        plan(text)
+        // The share menu offers two entries, "Start here" and "Go here"; see the manifest.
+        if (intent.component?.className?.endsWith(".StartHere") == true) Trip.set(start = Place.shared(text), finish = finish.value())
+        else Trip.set(start = start.value(), finish = Place.shared(text))
+        if (Trip.finish != null) plan()
+    }
+
+    private fun findInGoogleMaps(box: PlaceField) {
+        val maps = "com.google.android.apps.maps"
+        val typed = box.text.toString().trim()
+        val intent = if (typed.isEmpty()) packageManager.getLaunchIntentForPackage(maps)
+        else Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(typed))).setPackage(maps)
+        if (intent == null || runCatching { startActivity(intent) }.isFailure) {
+            Toast.makeText(this, "Google Maps isn't installed.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val choice = if (box === start) "Start here" else "Go here"
+        Toast.makeText(this, "Open a place, tap Share, then \"$choice\"", Toast.LENGTH_LONG).show()
     }
 
     private fun planTyped() {
-        val text = where.text.toString().trim()
-        if (text.isEmpty()) return
-        start.clearFocus(); where.clearFocus()
-        service<InputMethodManager>().hideSoftInputFromWindow(where.windowToken, 0)
-        // Unchanged name: keep the exact point from the shared link instead of searching again.
-        plan(text.takeIf { it != Trip.destination?.name })
+        Trip.set(start = start.value(), finish = finish.value())
+        if (Trip.finish == null) return
+        start.dismissDropDown(); finish.dismissDropDown()
+        start.clearFocus(); finish.clearFocus()
+        service<InputMethodManager>().hideSoftInputFromWindow(finish.windowToken, 0)
+        plan()
     }
 
-    private fun plan(query: String?) {
-        val from = start.text.toString().trim().ifEmpty { null }
-        if (from != null || Locator.allowed(this)) return Trip.plan(this, query, from)
-        waitingForLocation = query ?: Trip.destination?.name
-        askForLocation(PLAN)
+    private fun plan() {
+        if (Trip.start != null || Locator.allowed(this)) Trip.plan(this) else askForLocation(PLAN)
     }
 
     private fun askForLocation(code: Int) {
@@ -129,7 +174,7 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         if (code == OPEN) return launchMaps()
         // If refused, planning reports why location is needed.
-        waitingForLocation?.let { waitingForLocation = null; Trip.plan(this, it) }
+        Trip.plan(this)
     }
 
     private fun openMaps() {

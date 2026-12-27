@@ -11,13 +11,15 @@ OpenStreetMap data and gives Google Maps up to 9 stops that keep it on that rout
 1. On your phone (Android 11 or later), open this repo's Releases page and download `calm-route.apk`.
 2. Tap it, and allow "install unknown apps" if asked.
 3. Allow precise location, and tap "Allow the floating button over Google Maps".
+4. Tap "Save Australia map" (best on Wi-Fi), so planning doesn't have to download streets for each trip.
 
 ## Use
 
-1. In Google Maps, open a place, tap Share and pick Calm Route. You can also type an address in the app.
-   To plan from somewhere other than where you are, fill in Start.
-2. Compare the calm route with the fastest, then tap Start in Google Maps. With a different start, Google Maps shows the route
-   instead, because it only navigates from where you are.
+1. Type an address and pick a suggestion, or tap the pin button to find the place in Google Maps.
+   In Google Maps, open the place, tap Share and pick "Go here" or "Start here" (Calm Route).
+   Leave the start empty to use your current location.
+2. Compare the calm route with the fastest, then tap Start in Google Maps. With a different start, Google Maps
+   shows the route instead, because it only navigates from where you are.
 3. If you leave the route, tap the floating button and "Re-route from here". Do this when parked.
 
 ## Limits
@@ -26,7 +28,10 @@ OpenStreetMap data and gives Google Maps up to 9 stops that keep it on that rout
 - Google Maps announces the steering points as stops, and may still choose its own way between them.
 - Lights and turn restrictions are only as good as OpenStreetMap in your area. Timed restrictions are ignored.
 - Trips up to 150 km. Beyond 12 km, small streets are only considered near each end.
-- The area around your trip is sent to the public Overpass server (overpass-api.de) to download roads.
+- Address suggestions need a connection. They use the phone's address lookup, which finds addresses better than
+  business names; use the pin button for those.
+- Without the saved map, or outside Australia, the area around your trip is sent to the public Overpass server
+  (overpass-api.de) to download roads.
 
 ## Code
 
@@ -34,6 +39,8 @@ Every push to `main` builds an APK and publishes it under Releases (`.github/wor
 It is signed with the `KEYSTORE_BASE64` and `KEYSTORE_PASSWORD` repository secrets (key alias `calmroute`).
 
 - `router/`: route planning in plain Kotlin. Test without an Android SDK: `./gradlew -ProuterOnly :router:test`
+- `mapbuilder/`: packs a region's roads into the file the app saves. `.github/workflows/build-map.yml` rebuilds
+  Australia monthly from the Geofabrik extract and publishes it under the `map-australia` release.
 - `app/`: the Android app. Penalties for each option level are in `Preferences.weights` in `Router.kt`.
 
-Road data © OpenStreetMap contributors.
+Road data © OpenStreetMap contributors, available under the Open Database Licence.

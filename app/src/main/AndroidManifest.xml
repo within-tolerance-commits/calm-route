@@ -30,12 +30,6 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- "Share" on a place in Google Maps. -->
-            <intent-filter>
-                <action android:name="android.intent.action.SEND" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="text/plain" />
-            </intent-filter>
             <!-- Addresses tapped in contacts, calendars and so on. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -45,6 +39,30 @@
                 <data android:scheme="google.navigation" />
             </intent-filter>
         </activity>
+
+        <!-- The two choices offered when sharing a place from Google Maps. -->
+        <activity-alias
+            android:name=".GoHere"
+            android:exported="true"
+            android:label="@string/go_here"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".StartHere"
+            android:exported="true"
+            android:label="@string/start_here"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity-alias>
 
         <service
             android:name=".OverlayService"
