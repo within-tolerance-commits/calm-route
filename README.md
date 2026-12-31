@@ -8,7 +8,8 @@ OpenStreetMap data and gives Google Maps up to 9 stops that keep it on that rout
 
 ## Install
 
-1. On your phone (Android 11 or later), open this repo's Releases page and download `calm-route.apk`.
+1. On your phone (Android 11 or later), open this repo's Releases page and download the newest
+   `calm-route-<version>.apk`.
 2. Tap it, and allow "install unknown apps" if asked.
 3. Allow precise location, and tap "Allow the floating button over Google Maps".
 4. Tap "Save Australia map" (best on Wi-Fi), so planning doesn't have to download streets for each trip.

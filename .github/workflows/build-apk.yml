@@ -42,7 +42,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/release/app-release.apk calm-route.apk
-          note="Download calm-route.apk on your phone and tap it to install."
+          version="0.1.$GITHUB_RUN_NUMBER"
+          apk="calm-route-$version.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$apk"
+          note="Download $apk on your phone and tap it to install."
           if [ -z "$KEYSTORE_FILE" ]; then note="$note Test build: uninstall any earlier copy first."; fi
-          gh release create "v0.1.${{ github.run_number }}" calm-route.apk --target "$GITHUB_SHA" --title "Calm Route 0.1.${{ github.run_number }}" --notes "$note"
+          gh release create "v$version" "$apk" --target "$GITHUB_SHA" --title "Calm Route $version" --notes "$note"
