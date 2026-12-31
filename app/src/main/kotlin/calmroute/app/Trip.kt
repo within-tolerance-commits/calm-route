@@ -136,8 +136,8 @@ object Trip {
         val p = plan ?: return ""
         fun row(label: String, x: Path) =
             "$label: ${Math.round(x.seconds / 60)} min, ${"%.1f".format(x.metres / 1000)} km\n" +
-                "    ${x.crossings.size} across traffic · ${x.lights} lights · ${x.roundabouts} roundabouts" +
-                (if (x.uTurns > 0) " · ${x.uTurns} U-turns" else "")
+                "    ${x.crossings.size} across traffic (${x.busyCrossings} busy) · ${x.lights} lights · ${x.roundabouts} roundabout${if (x.roundabouts == 1) "" else "s"}" +
+                (if (x.uTurns > 0) " · ${x.uTurns} U-turn${if (x.uTurns == 1) "" else "s"}" else "")
         return listOfNotNull(
             row("Calm", p.chosen),
             row("Fastest", p.fastest),

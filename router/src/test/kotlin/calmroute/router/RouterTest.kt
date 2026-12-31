@@ -28,13 +28,13 @@ class Town {
 }
 
 /** n x n grid of two-way streets. [jitter] shifts junctions so no two routes tie exactly. */
-fun grid(n: Int, lights: Set<Pair<Int, Int>> = emptySet(), jitter: java.util.Random? = null) = Town().apply {
+fun grid(n: Int, lights: Set<Pair<Int, Int>> = emptySet(), jitter: java.util.Random? = null, kind: String = "secondary") = Town().apply {
     fun j() = (jitter?.nextDouble() ?: 0.5) * 0.2 - 0.1
     for (x in 0 until n) for (y in 0 until n)
         node("$x-$y", x + j(), y + j(), if (x to y in lights) Town.LIGHTS else "")
     for (i in 0 until n) {
-        way(100 + i, (0 until n).joinToString(" ") { "$it-$i" })
-        way(200 + i, (0 until n).joinToString(" ") { "$i-$it" })
+        way(100 + i, (0 until n).joinToString(" ") { "$it-$i" }, kind)
+        way(200 + i, (0 until n).joinToString(" ") { "$i-$it" }, kind)
     }
 }
 
@@ -53,7 +53,7 @@ class RouterTest {
     @Test fun `goes round the block instead of crossing traffic`() {
         val t = grid(5); val g = t.graph()
         for ((side, x) in listOf(DriveSide.LEFT to 2.5, DriveSide.RIGHT to 1.5)) {
-            val plan = Planner(g, side).plan(t.at(2.0, 1.5), t.at(x, 2.0), noLimit, heading = 0.0)
+            val plan = Planner(g, side).plan(t.at(2.0, 1.5), t.at(x, 2.0), noLimit.copy(crossTraffic = 3), heading = 0.0)
             assertEquals(1, plan.fastest.crossings.size, "$side")
             assertEquals(0, plan.chosen.crossings.size, "$side")
             assertTrue(plan.extraSeconds > 0)
@@ -162,6 +162,34 @@ class RouterTest {
         // Not every arrival side can be forced, so a few differ at the very end.
         assertTrue(total >= 80 && exact >= total * 0.8)
         assertTrue(crossDriven < crossFast / 2)
+    }
+
+    @Test fun `does not loop round the block to avoid a quiet turn`() {
+        fun crossings(kind: String): Pair<Int, Int> {
+            val t = grid(5, kind = kind)
+            val p = Planner(t.graph(), DriveSide.LEFT).plan(t.at(2.0, 1.5), t.at(2.5, 2.0), noLimit.copy(crossTraffic = 3), 0.0)
+            return p.chosen.crossings.size to p.waypoints.size
+        }
+        assertEquals(1 to 0, crossings("residential"))
+        assertEquals(0, crossings("primary").first)
+    }
+
+    @Test fun `planners with other habits are not sent back on themselves`() {
+        val rnd = java.util.Random(3)
+        var turnBacks = 0; var drives = 0
+        repeat(40) {
+            val lights = (0 until 40).map { rnd.nextInt(10) to rnd.nextInt(10) }.toSet()
+            val t = grid(10, lights, rnd, "primary"); val g = t.graph()
+            val from = t.at(rnd.nextInt(9) + 0.4, rnd.nextInt(10).toDouble()); val to = t.at(rnd.nextInt(10).toDouble(), rnd.nextInt(9) + 0.6)
+            val stops = listOf(from) + Planner(g, DriveSide.LEFT).plan(from, to, noLimit).waypoints + to
+            // None of these are among the habits the planner checks against.
+            for (seed in 10..13) {
+                val w = Weights.fastest(Habits(signal = 6.0 + seed % 4 * 6, cross = 5.0 + seed % 3 * 8, noise = 0.15, seed = seed))
+                val legs = stops.zipWithNext { a, b -> Router(g, DriveSide.LEFT).route(g.snap(a), g.snap(b), w)!! }
+                turnBacks += legs.zipWithNext().count { (a, b) -> b.start.edge === a.end.edge.reverse }; drives++
+            }
+        }
+        assertTrue(turnBacks <= drives / 40, "$turnBacks turn-backs in $drives drives")
     }
 
     @Test fun `counts and avoids U-turns through a median gap`() {

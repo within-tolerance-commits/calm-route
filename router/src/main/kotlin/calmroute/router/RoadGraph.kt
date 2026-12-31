@@ -35,6 +35,13 @@ class Road(val wayId: Long, tags: Map<String, String>) {
     val rank = RANKS.indexOf(kind).coerceAtLeast(0)
     val motorway = kind == "motorway"
     val small = rank <= RANKS.indexOf("unclassified")
+    /** How much traffic to expect, from 0.15 on back streets to 1 on main roads. */
+    val busyness = when (kind) {
+        "motorway", "trunk", "primary" -> 1.0
+        "secondary" -> 0.8
+        "tertiary" -> 0.4
+        else -> 0.15
+    }
     val roundabout = tags["junction"] == "roundabout" || tags["junction"] == "circular"
     val toll = tags["toll"] == "yes"
     val oneway = when (tags["oneway"]) {
@@ -57,8 +64,6 @@ class Road(val wayId: Long, tags: Map<String, String>) {
         )
         private val DEFAULT_KMH = doubleArrayOf(15.0, 40.0, 45.0, 55.0, 60.0, 70.0, 75.0, 95.0, 112.0)
         private val CLOSED = setOf("no", "private", "agricultural", "forestry", "delivery", "customers", "permit", "military")
-        /** No edge is modelled faster than this, which keeps the A* estimate valid. */
-        const val TOP_SPEED = 38.0
 
         private fun parseSpeed(s: String?): Double? {
             val n = s?.takeWhile { it.isDigit() }?.toDoubleOrNull()?.takeIf { it >= 5 } ?: return null
@@ -80,6 +85,9 @@ class RoadGraph private constructor(
     private val restrictions: Map<Int, List<OsmRestriction>>,
     private val mainland: BooleanArray,
 ) {
+    /** No planner thinks it can go faster than this here, whatever its [Habits]. Keeps searches short. */
+    internal val topSpeed = (edges.maxOfOrNull { it.road.metresPerSecond } ?: 1.0) * Habits.MAX_SPEED_UP
+
     fun isMiniRoundabout(node: Int) = miniRoundabout[node]
 
     fun isBanned(a: Edge, b: Edge): Boolean {
